@@ -14,10 +14,14 @@ if (!apiKey) {
 }
 
 // The packaged app uses "intraview" as the name (from package.json)
-// Settings are stored in: %APPDATA%/intraview/config.json
+// Settings are stored in platform-specific locations
+const configPath = process.platform === 'win32'
+  ? path.join(os.homedir(), 'AppData', 'Roaming', 'intraview')
+  : path.join(os.homedir(), 'Library', 'Application Support', 'intraview');
+
 const store = new Store({
   name: 'config',
-  cwd: path.join(os.homedir(), 'AppData', 'Roaming', 'intraview')
+  cwd: configPath
 });
 
 store.set('apiKey', apiKey);

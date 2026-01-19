@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   window: {
     openSettings: () => ipcRenderer.invoke('window:open-settings'),
+    openRemoteControl: () => ipcRenderer.invoke('window:open-remote-control'),
     close: () => ipcRenderer.invoke('window:close'),
     setIgnoreMouseEvents: (ignore: boolean) => ipcRenderer.invoke('set-ignore-mouse-events', ignore),
   },
@@ -60,4 +61,30 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.on('screenshot:processing', (_event, isProcessing) => callback(isProcessing));
     },
   },
+});
+
+// Remote Control API - separate from electronAPI
+contextBridge.exposeInMainWorld('remoteControlAPI', {
+  startHost: () => ipcRenderer.invoke('remote-control:start-host'),
+  connectGuest: (hostId: string) => ipcRenderer.invoke('remote-control:connect-guest', hostId),
+  stopSession: () => ipcRenderer.invoke('remote-control:stop-session'),
+  getStatus: () => ipcRenderer.invoke('remote-control:get-status'),
+  getScreenFrame: () => ipcRenderer.invoke('remote-control:get-screen-frame'),
+  sendInputEvent: (event: any) => ipcRenderer.send('remote-control:input-event', event),
+  onScreenUpdate: (callback: (data: { frame: string }) => void) => {
+    ipcRenderer.on('remote-control:screen-update', (_event, data) => callback(data));
+  },
+  onCursorUpdate: (callback: (data: any) => void) => {
+    ipcRenderer.on('remote-control:cursor-update', (_event, data) => callback(data));
+  },
+  onGuestConnected: (callback: (data: { guestId: string }) => void) => {
+    ipcRenderer.on('remote-control:guest-connected', (_event, data) => callback(data));
+  },
+  onSessionEnded: (callback: () => void) => {
+    ipcRenderer.on('remote-control:session-ended', () => callback());
+  },
+  onError: (callback: (data: { message: string }) => void) => {
+    ipcRenderer.on('remote-control:error', (_event, data) => callback(data));
+  },
+  navigateToChat: () => ipcRenderer.invoke('window:close'),
 });

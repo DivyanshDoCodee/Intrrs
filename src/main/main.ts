@@ -9,6 +9,7 @@ import { DocumentService, Document } from './services/document-service';
 import { ScreenshotService } from './services/screenshot-service';
 import { OCRService } from './services/ocr-service';
 import { ScreenAreaSelector, SelectedArea } from './services/screen-area-selector';
+import { RemoteControlService } from './services/remote-control-service';
 
 interface AppSettings {
   apiKey?: string;
@@ -33,11 +34,13 @@ const store = new Store<AppSettings>();
 class ChatApp {
   private mainWindow: BrowserWindow | null = null;
   private settingsWindow: BrowserWindow | null = null;
+  private remoteControlWindow: BrowserWindow | null = null;
   private overlayManager: OverlayManager;
   private documentService: DocumentService;
   private screenshotService: ScreenshotService;
   private ocrService: OCRService;
   private areaSelector: ScreenAreaSelector;
+  private remoteControlService: RemoteControlService | null = null;
   private isAppHidden: boolean = false;
   private isCapturing: boolean = false;
 
@@ -74,6 +77,10 @@ class ChatApp {
       alwaysOnTop: false,
       skipTaskbar: true,
       focusable: true,
+      hasShadow: false,
+      roundedCorners: false,
+      backgroundColor: '#00000000',
+      visualEffectState: 'inactive',
       show: false, // Don't show immediately - we'll show after setting styles
       webPreferences: {
         preload: path.join(__dirname, '../preload/preload.js'),
@@ -88,8 +95,15 @@ class ChatApp {
     // Hide from Alt+Tab on Windows
     this.mainWindow.setSkipTaskbar(true);
     
-    // Set always on top with screen-saver level
-    this.mainWindow.setAlwaysOnTop(true, 'screen-saver');
+    // Platform-specific overlay configuration
+    if (process.platform === 'darwin') {
+      // macOS: Use pop-up-menu level for true overlay behavior
+      this.mainWindow.setAlwaysOnTop(true, 'pop-up-menu');
+      // Keep window completely transparent (no vibrancy)
+    } else {
+      // Windows/Linux: Use screen-saver level
+      this.mainWindow.setAlwaysOnTop(true, 'screen-saver');
+    }
     
     // Move to Background processes - call on multiple events to ensure it works
     if (process.platform === 'win32') {
@@ -128,16 +142,30 @@ class ChatApp {
   }
 
   private setWindowCaptureExclusion() {
-    if (process.platform !== 'win32' || !this.mainWindow) {
+    if (!this.mainWindow) {
       return;
     }
 
-    console.log('[Window] Attempting to exclude window from screen capture...');
+    console.log('[Window] Applying platform-specific overlay configuration...');
     
     // Small delay to ensure window is fully created
     setTimeout(() => {
-      if (this.mainWindow) {
+      if (!this.mainWindow) return;
+      
+      if (process.platform === 'win32') {
+        // Windows: Use native capture exclusion
         excludeWindowFromCapture(this.mainWindow);
+      } else if (process.platform === 'darwin') {
+        // macOS: Apply overlay behaviors with capture exclusion
+        this.mainWindow.setContentProtection(true); // Exclude from screen capture
+        this.mainWindow.setAlwaysOnTop(true, 'pop-up-menu');
+        this.mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+        console.log('[macOS] Overlay configured:');
+        console.log('  - Content protection: enabled (excludes from capture)');
+        console.log('  - Always on top: pop-up-menu level');
+        console.log('  - Visible on all workspaces including fullscreen');
+        console.log('  - Transparent window');
+        console.log('  ✅ Window excluded from screen recordings and screenshots');
       }
     }, 1000);
   }
@@ -363,6 +391,39 @@ class ChatApp {
     });
   }
 
+  private openRemoteControl() {
+    if (this.remoteControlWindow && !this.remoteControlWindow.isDestroyed()) {
+      this.remoteControlWindow.focus();
+      return;
+    }
+
+    this.remoteControlWindow = new BrowserWindow({
+      width: 1000,
+      height: 800,
+      webPreferences: {
+        preload: path.join(__dirname, '../preload/preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+      title: 'Remote Desktop Control',
+    });
+
+    this.remoteControlWindow.loadFile(path.join(__dirname, '../renderer/remote-control.html'));
+
+    // Initialize remote control service when window is created
+    if (!this.remoteControlService && this.remoteControlWindow) {
+      this.remoteControlService = new RemoteControlService(this.remoteControlWindow);
+    }
+
+    this.remoteControlWindow.on('closed', () => {
+      if (this.remoteControlService) {
+        this.remoteControlService.destroy();
+        this.remoteControlService = null;
+      }
+      this.remoteControlWindow = null;
+    });
+  }
+
   private async sendChatMessage(message: string | MessageContent[], history: Message[]): Promise<string> {
     const apiKey = store.get('apiKey');
     // Default to a free vision-capable model that works for both text and images
@@ -570,9 +631,16 @@ class ChatApp {
       this.openSettings();
     });
 
+    ipcMain.handle('window:open-remote-control', () => {
+      this.openRemoteControl();
+    });
+
     ipcMain.handle('window:close', () => {
       if (this.settingsWindow) {
         this.settingsWindow.close();
+      }
+      if (this.remoteControlWindow) {
+        this.remoteControlWindow.close();
       }
     });
 

@@ -29,6 +29,7 @@ interface ElectronAPI {
   };
   window: {
     openSettings: () => Promise<void>;
+    openRemoteControl: () => Promise<void>;
     close: () => Promise<void>;
     setIgnoreMouseEvents: (ignore: boolean) => Promise<void>;
   };
@@ -55,9 +56,25 @@ interface ElectronAPI {
   };
 }
 
+interface RemoteControlAPI {
+  startHost: () => Promise<{ success: boolean; peerId?: string; error?: string }>;
+  connectGuest: (hostId: string) => Promise<{ success: boolean; error?: string }>;
+  stopSession: () => Promise<{ success: boolean }>;
+  getStatus: () => Promise<{ isActive: boolean; peerId: string | null; isHost: boolean }>;
+  getScreenFrame: () => Promise<string | null>;
+  onScreenUpdate: (callback: (data: { frame: string }) => void) => void;
+  onCursorUpdate: (callback: (data: any) => void) => void;
+  onGuestConnected: (callback: (data: { guestId: string }) => void) => void;
+  onSessionEnded: (callback: () => void) => void;
+  onError: (callback: (data: { message: string }) => void) => void;
+  sendInputEvent: (event: any) => void;
+  navigateToChat: () => void;
+}
+
 declare global {
   interface Window {
     electronAPI: ElectronAPI;
+    remoteControlAPI: RemoteControlAPI;
   }
 }
 

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;">
+    <title>Remote Control - IntraView</title>
+    <link rel="stylesheet" href="remote-control.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🖥️ Remote Desktop Control</h1>
+            <p class="subtitle">Connect and control computers remotely</p>
+        </header>
+
+        <!-- Mode Selection -->
+        <div id="modeSelection" class="section">
+            <div class="mode-buttons">
+                <button id="hostBtn" class="mode-btn">
+                    <div class="mode-icon">🏠</div>
+                    <h3>Host Session</h3>
+                    <p>Share your screen and allow remote control</p>
+                </button>
+                <button id="guestBtn" class="mode-btn">
+                    <div class="mode-icon">🔌</div>
+                    <h3>Join Session</h3>
+                    <p>Connect to a remote computer</p>
+                </button>
+            </div>
+        </div>
+
+        <!-- Host Mode -->
+        <div id="hostMode" class="section hidden">
+            <div class="status-card">
+                <h2>Hosting Session</h2>
+                <div id="sessionCodeDisplay" class="session-code">
+                    <span class="label">Session Code:</span>
+                    <div class="code-display">
+                        <span id="sessionCode" class="code">--------</span>
+                        <button id="copyCodeBtn" class="copy-btn" title="Copy code">📋</button>
+                    </div>
+                </div>
+                <p class="info-text">Share this code with someone to allow them to connect</p>
+                
+                <div id="waitingForGuest" class="waiting">
+                    <div class="spinner"></div>
+                    <p>Waiting for guest to connect...</p>
+                </div>
+
+                <div id="guestConnected" class="connected hidden">
+                    <div class="status-indicator">✅ Guest Connected</div>
+                    <p id="guestInfo">Guest ID: <span id="guestId">-</span></p>
+                </div>
+
+                <button id="stopHostBtn" class="btn btn-danger">Stop Hosting</button>
+            </div>
+        </div>
+
+        <!-- Guest Mode -->
+        <div id="guestMode" class="section hidden">
+            <div class="status-card">
+                <h2>Connect to Host</h2>
+                <div class="input-group">
+                    <label for="hostCodeInput">Enter Session Code:</label>
+                    <input 
+                        type="text" 
+                        id="hostCodeInput" 
+                        placeholder="XXXXXXXX" 
+                        maxlength="8"
+                        class="code-input"
+                    />
+                </div>
+                <button id="connectBtn" class="btn btn-primary">Connect</button>
+                <button id="cancelGuestBtn" class="btn btn-secondary">Cancel</button>
+            </div>
+
+            <div id="remoteScreen" class="remote-screen hidden">
+                <div class="screen-header">
+                    <span class="connection-status">🟢 Connected</span>
+                    <button id="disconnectBtn" class="btn btn-small btn-danger">Disconnect</button>
+                </div>
+                <div class="screen-container">
+                    <canvas id="screenCanvas"></canvas>
+                    <div id="loadingScreen" class="loading-overlay">
+                        <div class="spinner"></div>
+                        <p>Loading remote screen...</p>
+                    </div>
+                </div>
+                <div class="control-panel">
+                    <label>
+                        <input type="checkbox" id="enableControlCheckbox" />
+                        Enable Remote Control
+                    </label>
+                    <span class="fps-counter">FPS: <span id="fpsDisplay">0</span></span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Error Display -->
+        <div id="errorDisplay" class="error-message hidden">
+            <span class="error-icon">⚠️</span>
+            <span id="errorText"></span>
+        </div>
+
+        <!-- Back Button -->
+        <div class="back-section">
+            <button id="backBtn" class="btn btn-secondary">← Back to Main</button>
+        </div>
+    </div>
+
+    <script src="remote-control.js"></script>
+</body>
+</html>

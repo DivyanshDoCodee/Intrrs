@@ -100,6 +100,15 @@ function setupEventListeners() {
       electronAPI.window.openSettings();
     });
   }
+
+  // Remote Control button click
+  const remoteControlBtn = document.getElementById('btn-remote-control');
+  if (remoteControlBtn) {
+    remoteControlBtn.addEventListener('click', () => {
+      console.log('[Chat] Remote Control button clicked!');
+      electronAPI.window.openRemoteControl();
+    });
+  }
   
   // Send button click
   sendBtn.addEventListener('click', () => {
