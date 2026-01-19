@@ -1,4 +1,8 @@
 // Remote Control Client Logic
+// PeerJS is loaded via script tag in HTML
+declare const Peer: any;
+
+console.log('Remote Control script loading...');
 
 class RemoteControlClient {
   private canvas: HTMLCanvasElement | null = null;
@@ -7,13 +11,20 @@ class RemoteControlClient {
   private lastFrameTime = 0;
   private frameCount = 0;
   private fpsInterval: number | null = null;
+  private peer: any = null;
+  private connection: any = null;
+  private isHost = false;
 
   constructor() {
+    console.log('RemoteControlClient constructor called');
     this.init();
   }
 
   private init() {
-    document.addEventListener('DOMContentLoaded', () => {
+    console.log('RemoteControlClient init called, document.readyState:', document.readyState);
+    
+    const setupComponents = () => {
+      console.log('Setting up components...');
       this.setupEventListeners();
       this.setupIPCListeners();
       this.canvas = document.getElementById('screenCanvas') as HTMLCanvasElement;
@@ -21,7 +32,14 @@ class RemoteControlClient {
         this.ctx = this.canvas.getContext('2d');
         this.setupCanvasEvents();
       }
-    });
+    };
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', setupComponents);
+    } else {
+      // DOM is already loaded
+      setupComponents();
+    }
   }
 
   private setupEventListeners() {
@@ -30,8 +48,16 @@ class RemoteControlClient {
     const guestBtn = document.getElementById('guestBtn');
     const backBtn = document.getElementById('backBtn');
 
-    hostBtn?.addEventListener('click', () => this.startHostMode());
-    guestBtn?.addEventListener('click', () => this.showGuestMode());
+    console.log('Setting up event listeners:', { hostBtn, guestBtn, backBtn });
+
+    hostBtn?.addEventListener('click', () => {
+      console.log('Host button clicked');
+      this.startHostMode();
+    });
+    guestBtn?.addEventListener('click', () => {
+      console.log('Guest button clicked');
+      this.showGuestMode();
+    });
     backBtn?.addEventListener('click', () => this.navigateBack());
 
     // Host mode
@@ -64,6 +90,23 @@ class RemoteControlClient {
   }
 
   private setupIPCListeners() {
+    // Listen for peer creation requests from main process
+    window.remoteControlAPI.onCreateHostPeer((peerId) => {
+      this.createHostPeer(peerId);
+    });
+    
+    window.remoteControlAPI.onConnectGuestPeer((hostId) => {
+      this.connectGuestPeer(hostId);
+    });
+    
+    window.remoteControlAPI.onSendFrame((data) => {
+      this.sendFrameToPeer(data);
+    });
+    
+    window.remoteControlAPI.stopPeer(() => {
+      this.stopPeer();
+    });
+
     window.remoteControlAPI.onScreenUpdate((data) => {
       this.updateScreen(data.frame);
     });
@@ -86,15 +129,34 @@ class RemoteControlClient {
     this.showElement('waitingForGuest');
     this.hideElement('guestConnected');
 
-    const result = await window.remoteControlAPI.startHost();
+    // Generate session code and show it immediately
+    const peerId = this.generateSessionCode();
+    const sessionCodeEl = document.getElementById('sessionCode');
+    if (sessionCodeEl) {
+      sessionCodeEl.textContent = peerId;
+    }
+    
+    console.log('Creating host peer with ID:', peerId);
+    
+    try {
+      const result = await this.createHostPeer(peerId);
+      console.log('Host peer creation result:', result);
 
-    if (result.success && result.peerId) {
-      const sessionCodeEl = document.getElementById('sessionCode');
-      if (sessionCodeEl) {
-        sessionCodeEl.textContent = result.peerId;
+      if (result.success && result.peerId) {
+        // Update with actual peer ID if different
+        if (sessionCodeEl && result.peerId !== peerId) {
+          sessionCodeEl.textContent = result.peerId;
+        }
+        // Also notify main process that session started
+        window.remoteControlAPI.startHost();
+      } else {
+        console.error('Failed to create host peer:', result.error);
+        this.showError(result.error || 'Failed to start host session');
+        this.showModeSelection();
       }
-    } else {
-      this.showError(result.error || 'Failed to start host session');
+    } catch (err: any) {
+      console.error('Exception creating host peer:', err);
+      this.showError(err.message || 'Failed to start host session');
       this.showModeSelection();
     }
   }
@@ -123,12 +185,15 @@ class RemoteControlClient {
       connectBtn.textContent = 'Connecting...';
     }
 
-    const result = await window.remoteControlAPI.connectGuest(hostCode);
+    // Create guest peer directly in renderer
+    const result = await this.connectGuestPeer(hostCode);
 
     if (result.success) {
       this.showElement('remoteScreen');
       this.hideElement('guestMode .status-card');
       this.startFPSCounter();
+      // Also notify main process that connection started
+      window.remoteControlAPI.connectGuest(hostCode);
     } else {
       this.showError(result.error || 'Failed to connect to host');
       if (connectBtn) {
@@ -139,6 +204,10 @@ class RemoteControlClient {
   }
 
   private async stopSession() {
+    // Clean up peer connections first
+    this.stopPeer();
+    
+    // Then notify main process
     await window.remoteControlAPI.stopSession();
     this.showModeSelection();
     this.stopFPSCounter();
@@ -298,6 +367,159 @@ class RemoteControlClient {
     }
   }
 
+  // Peer connection management methods
+  private async createHostPeer(peerId: string): Promise<{ success: boolean; peerId?: string; error?: string }> {
+    try {
+      this.peer = new Peer(peerId, {
+        host: 'peerjs.com',
+        port: 443,
+        secure: true,
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:global.stun.twilio.com:3478' },
+          ],
+        },
+      });
+
+      return new Promise((resolve) => {
+        this.peer!.on('open', (id: any) => {
+          console.log('Host peer opened with ID:', id);
+          this.isHost = true;
+          
+          // Listen for incoming connections
+          this.peer!.on('connection', (conn: any) => {
+            console.log('Guest connected:', conn.peer);
+            this.connection = conn;
+            this.handleGuestConnection(conn);
+          });
+
+          this.peer!.on('error', (error: any) => {
+            console.error('Peer error:', error);
+          });
+
+          resolve({ success: true, peerId: id });
+        });
+
+        this.peer!.on('error', (error: any) => {
+          console.error('Failed to create peer:', error);
+          resolve({ success: false, error: error.message });
+        });
+      });
+    } catch (error: any) {
+      return { success: false, error: error.message };
+    }
+  }
+
+  private async connectGuestPeer(hostId: string): Promise<{ success: boolean; peerId?: string; error?: string }> {
+    try {
+      this.peer = new Peer({
+        host: 'peerjs.com',
+        port: 443,
+        secure: true,
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:global.stun.twilio.com:3478' },
+          ],
+        },
+      });
+
+      return new Promise((resolve) => {
+        this.peer!.on('open', (id: any) => {
+          console.log('Guest peer opened with ID:', id);
+          this.isHost = false;
+
+          // Connect to host
+          this.connection = this.peer!.connect(hostId, { reliable: true });
+
+          this.connection.on('open', () => {
+            console.log('Connected to host:', hostId);
+
+            // Listen for screen data from host
+            this.connection!.on('data', (data: any) => {
+              if (data.type === 'screen-frame') {
+                this.updateScreen(data.frame);
+              } else if (data.type === 'cursor-position') {
+                // Handle cursor updates
+              }
+            });
+
+            this.connection!.on('close', () => {
+              console.log('Connection closed');
+              this.stopPeer();
+            });
+
+            resolve({ success: true, peerId: id });
+          });
+
+          this.connection.on('error', (error: any) => {
+            console.error('Connection error:', error);
+            resolve({ success: false, error: error.message });
+          });
+        });
+
+        this.peer!.on('error', (error: any) => {
+          console.error('Failed to create guest peer:', error);
+          resolve({ success: false, error: error.message });
+        });
+      });
+    } catch (error: any) {
+      return { success: false, error: error.message };
+    }
+  }
+
+  private handleGuestConnection(conn: any) {
+    // Show guest connected in UI
+    this.showGuestConnected(conn.peer);
+    
+    conn.on('data', (data: any) => {
+      if (data.type === 'input-event') {
+        // Forward input events to main process
+        window.remoteControlAPI.sendInputEvent(data.event);
+      } else if (data.type === 'request-frame') {
+        // Request screen frame from main process
+        window.remoteControlAPI.getScreenFrame();
+      }
+    });
+
+    conn.on('close', () => {
+      console.log('Guest disconnected');
+      this.connection = null;
+      this.handleSessionEnded();
+    });
+  }
+
+  private sendFrameToPeer(data: any) {
+    if (this.connection && this.isHost) {
+      this.connection.send(data);
+    }
+  }
+
+  private stopPeer() {
+    if (this.connection) {
+      this.connection.close();
+      this.connection = null;
+    }
+    
+    if (this.peer) {
+      this.peer.destroy();
+      this.peer = null;
+    }
+    
+    this.isHost = false;
+  }
+
+  private generateSessionCode(): string {
+    // Generate 8-character alphanumeric code
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Excluding similar looking chars
+    let code = '';
+    for (let i = 0; i < 8; i++) {
+      code += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return code;
+  }
+
   private showError(message: string) {
     const errorDisplay = document.getElementById('errorDisplay');
     const errorText = document.getElementById('errorText');
@@ -321,4 +543,5 @@ class RemoteControlClient {
 }
 
 // Initialize the client
+console.log('Initializing RemoteControlClient...');
 new RemoteControlClient();

@@ -1,11 +1,9 @@
 import { BrowserWindow, desktopCapturer, ipcMain, screen } from 'electron';
-import Peer, { DataConnection } from 'peerjs';
 
 interface RemoteSession {
   peerId: string;
   isHost: boolean;
-  connection: DataConnection | null;
-  peer: Peer | null;
+  isActive: boolean;
 }
 
 export class RemoteControlService {
@@ -59,49 +57,23 @@ export class RemoteControlService {
     try {
       // Generate a unique peer ID (session code)
       const peerId = this.generateSessionCode();
-
-      // Create PeerJS instance
-      const peer = new Peer(peerId, {
-        host: 'peerjs.com',
-        port: 443,
-        secure: true,
-        config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:global.stun.twilio.com:3478' },
-          ],
-        },
-      });
-
-      return new Promise((resolve) => {
-        peer.on('open', (id) => {
-          console.log('Host peer opened with ID:', id);
-          this.session = {
-            peerId: id,
-            isHost: true,
-            connection: null,
-            peer,
-          };
-
-          // Listen for incoming connections
-          peer.on('connection', (conn) => {
-            console.log('Guest connected:', conn.peer);
-            this.handleGuestConnection(conn);
-          });
-
-          peer.on('error', (error) => {
-            console.error('Peer error:', error);
-            this.notifyWindow('remote-control:error', { message: error.message });
-          });
-
-          resolve({ success: true, peerId: id });
-        });
-
-        peer.on('error', (error) => {
-          console.error('Failed to create peer:', error);
-          resolve({ success: false, error: error.message });
-        });
-      });
+      
+      // Send peer creation request to renderer process
+      if (this.mainWindow) {
+        this.mainWindow.webContents.send('remote-control:create-host-peer', peerId);
+        
+        // Return immediately - actual peer creation happens in renderer
+        // The renderer will handle success/failure through events
+        this.session = {
+          peerId: peerId,
+          isHost: true,
+          isActive: true,
+        };
+        
+        return { success: true, peerId: peerId };
+      }
+      
+      return { success: false, error: 'Main window not available' };
     } catch (error: any) {
       return { success: false, error: error.message };
     }
@@ -109,95 +81,24 @@ export class RemoteControlService {
 
   private async connectGuest(hostId: string): Promise<{ success: boolean; error?: string }> {
     try {
-      // Create PeerJS instance for guest
-      const peer = new Peer({
-        host: 'peerjs.com',
-        port: 443,
-        secure: true,
-        config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:global.stun.twilio.com:3478' },
-          ],
-        },
-      });
-
-      return new Promise((resolve) => {
-        peer.on('open', (id) => {
-          console.log('Guest peer opened with ID:', id);
-
-          // Connect to host
-          const conn = peer.connect(hostId, { reliable: true });
-
-          conn.on('open', () => {
-            console.log('Connected to host:', hostId);
-            this.session = {
-              peerId: id,
-              isHost: false,
-              connection: conn,
-              peer,
-            };
-
-            // Listen for screen data from host
-            conn.on('data', (data: any) => {
-              if (data.type === 'screen-frame') {
-                this.notifyWindow('remote-control:screen-update', { frame: data.frame });
-              } else if (data.type === 'cursor-position') {
-                this.notifyWindow('remote-control:cursor-update', data);
-              }
-            });
-
-            conn.on('close', () => {
-              console.log('Connection closed');
-              this.stopSession();
-              this.notifyWindow('remote-control:session-ended', {});
-            });
-
-            resolve({ success: true });
-          });
-
-          conn.on('error', (error) => {
-            console.error('Connection error:', error);
-            resolve({ success: false, error: error.message });
-          });
-        });
-
-        peer.on('error', (error) => {
-          console.error('Failed to create guest peer:', error);
-          resolve({ success: false, error: error.message });
-        });
-      });
+      // Send guest connection request to renderer process
+      if (this.mainWindow) {
+        this.mainWindow.webContents.send('remote-control:connect-guest-peer', hostId);
+        
+        // Return immediately - actual connection happens in renderer
+        this.session = {
+          peerId: 'guest-' + Date.now(),
+          isHost: false,
+          isActive: true,
+        };
+        
+        return { success: true };
+      }
+      
+      return { success: false, error: 'Main window not available' };
     } catch (error: any) {
       return { success: false, error: error.message };
     }
-  }
-
-  private handleGuestConnection(conn: DataConnection) {
-    if (this.session) {
-      this.session.connection = conn;
-    }
-
-    conn.on('data', (data: any) => {
-      if (data.type === 'input-event') {
-        // Handle remote input from guest
-        this.handleInputEvent(data.event);
-      } else if (data.type === 'request-frame') {
-        // Send screen frame to guest
-        this.sendScreenFrame();
-      }
-    });
-
-    conn.on('close', () => {
-      console.log('Guest disconnected');
-      this.stopSession();
-      this.notifyWindow('remote-control:session-ended', {});
-    });
-
-    // Notify renderer that guest connected
-    this.notifyWindow('remote-control:guest-connected', { guestId: conn.peer });
-
-    // Start streaming screen to guest
-    this.startScreenStreaming();
   }
 
   private async captureScreen(): Promise<string | null> {
@@ -220,11 +121,12 @@ export class RemoteControlService {
   }
 
   private async sendScreenFrame() {
-    if (!this.session?.connection || !this.session.isHost) return;
+    if (!this.session?.isActive || !this.session.isHost) return;
 
     const frame = await this.captureScreen();
-    if (frame) {
-      this.session.connection.send({
+    if (frame && this.mainWindow) {
+      // Send frame to renderer process for peer transmission
+      this.mainWindow.webContents.send('remote-control:send-frame', {
         type: 'screen-frame',
         frame,
         timestamp: Date.now(),
@@ -275,15 +177,13 @@ export class RemoteControlService {
       this.streamInterval = null;
     }
 
-    if (this.session?.connection) {
-      this.session.connection.close();
-    }
-
-    if (this.session?.peer) {
-      this.session.peer.destroy();
+    // Notify renderer to close peer connections
+    if (this.mainWindow && this.session) {
+      this.mainWindow.webContents.send('remote-control:stop-peer');
     }
 
     this.session = null;
+    this.notifyWindow('remote-control:session-ended', {});
   }
 
   private generateSessionCode(): string {

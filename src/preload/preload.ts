@@ -86,5 +86,15 @@ contextBridge.exposeInMainWorld('remoteControlAPI', {
   onError: (callback: (data: { message: string }) => void) => {
     ipcRenderer.on('remote-control:error', (_event, data) => callback(data));
   },
+  onSendFrame: (callback: (data: any) => void) => {
+    ipcRenderer.on('remote-control:send-frame', (_event, data) => callback(data));
+  },
+  onCreateHostPeer: (callback: (peerId: string) => void) => {
+    ipcRenderer.on('remote-control:create-host-peer', (_event, peerId) => callback(peerId));
+  },
+  onConnectGuestPeer: (callback: (hostId: string) => void) => {
+    ipcRenderer.on('remote-control:connect-guest-peer', (_event, hostId) => callback(hostId));
+  },
+  stopPeer: () => ipcRenderer.on('remote-control:stop-peer', () => {}),
   navigateToChat: () => ipcRenderer.invoke('window:close'),
 });

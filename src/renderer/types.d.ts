@@ -69,6 +69,11 @@ interface RemoteControlAPI {
   onError: (callback: (data: { message: string }) => void) => void;
   sendInputEvent: (event: any) => void;
   navigateToChat: () => void;
+  // Peer management events
+  onSendFrame: (callback: (data: any) => void) => void;
+  onCreateHostPeer: (callback: (peerId: string) => void) => void;
+  onConnectGuestPeer: (callback: (hostId: string) => void) => void;
+  stopPeer: (callback: () => void) => void;
 }
 
 declare global {
